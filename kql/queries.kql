@@ -1,0 +1,56 @@
+// HFZ Live Gate Command Center – KQL queries
+// Raw table: GetEvents (created by Eventstream). Clean view: GateEventsClean()
+
+// 0. Run ONCE: create a clean view with the right data types
+.create-or-alter function with (folder = "HFZ", docstring = "Gate events with proper types")
+GateEventsClean() {
+    GetEvents
+    | extend event_time = todatetime(event_time),
+             lat = toreal(lat), lon = toreal(lon),
+             queue_length = toint(queue_length),
+             wait_minutes = toreal(wait_minutes)
+}
+
+// 1. Latest 20 events
+GateEventsClean()
+| sort by event_time desc
+| take 20
+
+// 2. Trucks in the last 15 minutes (KPI)
+GateEventsClean()
+| where event_time > ago(15m)
+| count
+
+// 3. Current queue per gate (latest reading per gate)
+GateEventsClean()
+| summarize arg_max(event_time, queue_length, wait_minutes, status, lat, lon, gate_name) by gate_id
+| project gate_id, gate_name, queue_length, wait_minutes, status, lat, lon
+| order by gate_id asc
+
+// 4. Trucks per minute by gate (time chart)
+GateEventsClean()
+| where event_time > ago(1h)
+| summarize trucks = count() by gate_id, bin(event_time, 1m)
+| render timechart
+
+// 5. Average wait by gate in the last 30 minutes
+GateEventsClean()
+| where event_time > ago(30m)
+| summarize avg_wait_min = round(avg(wait_minutes), 1) by gate_name
+| order by avg_wait_min desc
+
+// 6. Cargo mix in the last hour
+GateEventsClean()
+| where event_time > ago(1h)
+| summarize trucks = count() by cargo_type
+| order by trucks desc
+
+// 7. Forecast: trucks per 5 minutes for the next hour (built-in KQL forecasting)
+let lookback = 2h;
+let horizon = 1h;
+let step = 5m;
+GateEventsClean()
+| where event_time > ago(lookback)
+| make-series trucks = count() default = 0 on event_time from ago(lookback) to now() + horizon step step
+| extend forecast = series_decompose_forecast(trucks, toint(horizon / step))
+| render timechart
