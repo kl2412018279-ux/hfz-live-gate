@@ -45,12 +45,19 @@ GateEventsClean()
 | summarize trucks = count() by cargo_type
 | order by trucks desc
 
-// 7. Forecast: trucks per 5 minutes for the next hour (built-in KQL forecasting)
-let lookback = 2h;
-let horizon = 1h;
-let step = 5m;
+// 7. Forecast: trucks per 2 minutes for the next 30 minutes (dashboard tile "Truck forecast, next 30 min")
+//    - skips the first half-filled bucket and the current unfinished bucket
+//    - 'avg' trend = forecast the steady level (no fake upward/downward line)
+let lookback = 20m;
+let horizon = 30m;
+let step = 2m;
+let nowBin = bin(now(), step);
+let startBin = bin(ago(lookback), step) + step;
 GateEventsClean()
-| where event_time > ago(lookback)
-| make-series trucks = count() default = 0 on event_time from ago(lookback) to now() + horizon step step
-| extend forecast = series_decompose_forecast(trucks, toint(horizon / step))
-| render timechart
+| where event_time >= startBin
+| make-series trucks = count() default = 0 on event_time from startBin to nowBin + horizon step step
+| extend forecast = series_decompose_forecast(trucks, toint(horizon / step), -1, 'avg')
+| mv-expand event_time to typeof(datetime), trucks to typeof(long), forecast to typeof(real)
+| extend trucks = iff(event_time >= nowBin, long(null), trucks),
+         forecast = iff(event_time < nowBin - step, real(null), forecast)
+| project event_time, trucks, forecast
