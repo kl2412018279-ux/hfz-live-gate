@@ -1,6 +1,13 @@
 # HFZ Live Gate Command Center
 
-**Real-time operations dashboard for a fictional free-zone authority (HFZ), built on Microsoft Fabric Real-Time Intelligence.**
+**Real-time operations dashboard + PySpark/Delta Lake lakehouse for a fictional free-zone authority (HFZ), built on Microsoft Fabric.**
+
+![CI](https://github.com/kl2412018279-ux/hfz-live-gate/actions/workflows/ci.yml/badge.svg)
+
+| Hot path (v1) | Cold path (v2) |
+|---|---|
+| Eventstream → Eventhouse (KQL) → Real-Time Dashboard → Activator → Teams | Landing files → Bronze → Silver → Gold (PySpark + Delta Lake) → SQL endpoint, orchestrated by a Fabric Pipeline with a failure alert |
+| *What is happening at the gates right now?* | *What happened, and can we trust the numbers?* |
 
 A Python simulator streams truck events from 4 HFZ gates into **Fabric Eventstream**. Events are stored in an **Eventhouse (KQL database)**, shown on a **Real-Time Dashboard** that refreshes every 30 seconds, and **Activator** sends a Microsoft Teams alert when a gate becomes congested. A KQL forecast predicts truck volume for the next 30 minutes.
 
@@ -97,11 +104,27 @@ simulator --to-file ──► Files/landing/*.jsonl (with 5% broken events on pu
 |---|---|---|
 | Laptop | PySpark 4 + Delta Lake | `python lakehouse/run_local.py` |
 | Laptop (no Delta jars) | PySpark + Parquet | `python lakehouse/run_local.py --format parquet` |
-| Fabric | Notebook `fabric/NB_HFZ_Lakehouse.ipynb` + Data Pipeline (hourly) | same code, default lakehouse |
+| Fabric | Notebook `fabric/NB_HFZ_Lakehouse.ipynb` + Pipeline `fabric/PL_HFZ_Lakehouse_Hourly.json` (on-fail email) | same code, default lakehouse |
+| Codespaces | Linux, Java 21 | `python lakehouse/run_local.py` (no Windows Hadoop files needed) |
 | CI | GitHub Actions | unit tests + full Delta run + idempotency re-run |
 
-Example run (24 h of fake data, 5% broken on purpose): **151,716** events in → **145,292** clean rows,
-**5,355** quarantined, **1,069** duplicates dropped, all error-level checks passed. A second run loads **0** new rows (idempotent).
+Results (24 h of fake data, 5% broken on purpose, Delta Lake run in GitHub Codespaces; the same code also runs in the Fabric notebook):
+
+| Run | Bronze in | Silver (clean) | Quarantined | Duplicates dropped | fact_gate_event | DQ |
+|---|---|---|---|---|---|---|
+| 1. First load | 151,716 | +145,292 | 5,355 | 1,069 | 145,292 | 7/7 pass |
+| 2. Re-run, same files | 0 | +0 | 0 | 0 | 145,292 | 7/7 pass (idempotent) |
+| 3. +30 min new data | 3,133 | +2,993 | 117 | 23 | 148,285 | 7/7 pass (Delta MERGE) |
+
+Plus 4 pytest tests, and a Fabric Pipeline run that **succeeded in 1 min 12 s**. A forced failure sent the alert email as designed.
+
+### v2 screenshots
+
+| | |
+|---|---|
+| ![Spark UI: Delta jobs](docs/screenshots/10-spark-ui.png) | ![Spark jobs list](docs/screenshots/10b-spark-jobs.png) |
+| ![Gold layer via SQL analytics endpoint](docs/screenshots/14-sql-endpoint-gold.png) | ![Fabric Pipeline succeeded](docs/screenshots/16-pipeline-run-succeeded.png) |
+| ![Failure alert email](docs/screenshots/17-failure-alert.png) | ![Fabric lakehouse + notebook](docs/screenshots/13-fabric-lakehouse-tables.png) |
 
 Design notes:
 - **Bronze keeps everything as text**, so a bad value can never stop ingestion; typing happens in Silver with `try_cast` / `try_to_timestamp`.
