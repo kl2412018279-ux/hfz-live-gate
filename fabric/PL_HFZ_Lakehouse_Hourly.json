@@ -1,0 +1,58 @@
+{
+    "name": "PL_HFZ_Lakehouse_Hourly",
+    "objectId": "2fe30fb7-7f3b-468a-b234-3e38d8db7fb5",
+    "properties": {
+        "activities": [
+            {
+                "name": "Notebook1",
+                "type": "TridentNotebook",
+                "dependsOn": [],
+                "policy": {
+                    "timeout": "0.12:00:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "notebookId": "9988552c-7693-4212-8fff-e9937eab0993",
+                    "workspaceId": "5749cac4-72cf-4588-8447-6f83fafadfc0",
+                    "parameters": {
+                        "freshness_hours": {
+                            "value": "abc",
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            {
+                "name": "Office365Email1",
+                "type": "Office365Email",
+                "dependsOn": [
+                    {
+                        "activity": "Notebook1",
+                        "dependencyConditions": [
+                            "Failed"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.12:00:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "to": "your-email@example.com",
+                    "subject": "HFZ lakehouse pipeline FAILED"
+                },
+                "externalReferences": {
+                    "connection": "295f24f0-24ba-4281-b0a6-c77e861527d2"
+                }
+            }
+        ],
+        "lastModifiedByObjectId": "f7245cc0-6fb2-4693-9021-2463dfc4da4a",
+        "lastPublishTime": "2026-12-25T17:36:41Z"
+    }
+}
