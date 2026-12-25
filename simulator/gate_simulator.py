@@ -6,6 +6,8 @@ Sends fake truck events from 4 HFZ gates to a Microsoft Fabric Eventstream
 Usage:
   python gate_simulator.py --dry-run      # print events only, send nothing
   python gate_simulator.py                # send events to Fabric
+  python gate_simulator.py --to-file ../lakehouse_data/Files/landing --backfill-hours 24 --chaos 0.05
+                                          # write JSON-lines files for the lakehouse (no Fabric needed)
 """
 import argparse
 import json
@@ -13,7 +15,7 @@ import os
 import random
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # Use the Windows certificate store (works with PKFZ TLS inspection, keeps TLS checks ON)
 try:
@@ -38,7 +40,7 @@ COMPANIES = ["Klang Precision Mfg", "Pulau Indah Logistics", "Selat Freight", "B
 queues = {g["gate_id"]: random.randint(2, 6) for g in GATES}
 
 
-def make_event(tick: int) -> dict:
+def make_event(tick: int, now: datetime | None = None) -> dict:
     gate = random.choice(GATES)
     gid = gate["gate_id"]
 
@@ -58,7 +60,7 @@ def make_event(tick: int) -> dict:
 
     return {
         "event_id": str(uuid.uuid4()),
-        "event_time": datetime.now(timezone.utc).isoformat(),
+        "event_time": (now or datetime.now(timezone.utc)).isoformat(),
         "gate_id": gid,
         "gate_name": gate["gate_name"],
         "lat": gate["lat"],
@@ -74,12 +76,79 @@ def make_event(tick: int) -> dict:
     }
 
 
+CHAOS_KINDS = ["duplicate", "null_gate", "bad_queue", "negative_wait", "bad_time", "unknown_gate", "late"]
+
+
+def add_chaos(events: list, rate: float, rng: random.Random) -> list:
+    """Break some events on purpose so the data-quality checks have something to catch."""
+    out = []
+    for ev in events:
+        out.append(ev)
+        if rng.random() >= rate:
+            continue
+        kind = rng.choice(CHAOS_KINDS)
+        bad = dict(ev)
+        if kind == "duplicate":
+            out.append(bad)                       # same event_id sent twice
+            continue
+        if kind == "null_gate":
+            bad["gate_id"] = None
+        elif kind == "bad_queue":
+            bad["queue_length"] = "abc"
+        elif kind == "negative_wait":
+            bad["wait_minutes"] = -5.0
+        elif kind == "bad_time":
+            bad["event_time"] = "not-a-date"
+        elif kind == "unknown_gate":
+            bad["gate_id"] = "G9"
+        elif kind == "late":                      # arrives 3 hours late (valid, just late)
+            t = datetime.fromisoformat(ev["event_time"]) - timedelta(hours=3)
+            bad["event_time"] = t.isoformat()
+        out[-1] = bad
+    return out
+
+
+def write_files(folder: str, hours: float, chaos: float, seed: int) -> None:
+    """Backfill: write events for the past N hours as JSON-lines files, one file per 10 minutes."""
+    rng = random.Random(seed)
+    random.seed(seed)
+    os.makedirs(folder, exist_ok=True)
+    end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    t = end - timedelta(hours=hours)
+    tick, total, files = 0, 0, 0
+    while t < end:
+        chunk_end = min(t + timedelta(minutes=10), end)
+        events = []
+        while t < chunk_end:
+            for _ in range(rng.randint(2, 5)):
+                events.append(make_event(tick, t + timedelta(seconds=rng.uniform(0, 2))))
+            tick += 2
+            t += timedelta(seconds=2)
+        events = add_chaos(events, chaos, rng)
+        name = os.path.join(folder, f"gate_events_{chunk_end:%Y%m%d_%H%M}.jsonl")
+        with open(name, "w", encoding="utf-8") as f:
+            for ev in events:
+                f.write(json.dumps(ev) + "\n")
+        total += len(events)
+        files += 1
+    print(f"Wrote {total} events in {files} files to {os.path.abspath(folder)} (chaos rate {chaos})")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true", help="print events, do not send")
     parser.add_argument("--interval", type=float, default=2.0, help="seconds between batches")
     parser.add_argument("--minutes", type=float, default=30, help="stop after this many minutes")
+    parser.add_argument("--to-file", metavar="FOLDER", help="write JSON-lines files here instead of sending")
+    parser.add_argument("--backfill-hours", type=float, default=24, help="with --to-file: hours of history")
+    parser.add_argument("--chaos", type=float, default=0.0, help="with --to-file: share of events to break (0-1)")
+    parser.add_argument("--seed", type=int, default=None, help="with --to-file: random seed (repeatable data)")
     args = parser.parse_args()
+
+    if args.to_file:
+        write_files(args.to_file, args.backfill_hours, args.chaos,
+                    args.seed if args.seed is not None else int(time.time()))
+        return
 
     load_dotenv()
     producer = None

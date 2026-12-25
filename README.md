@@ -42,7 +42,7 @@ Fabric Eventstream  ──►  Eventhouse / KQL DB (table GetEvents)
 
 ## Tech stack
 
-Microsoft Fabric (Eventstream, Eventhouse, KQL, Real-Time Dashboard, Activator) · Python (azure-eventhub) · KQL · Microsoft Teams
+Microsoft Fabric (Eventstream, Eventhouse, KQL, Real-Time Dashboard, Activator, Lakehouse, Data Pipelines, Notebooks) · PySpark · Delta Lake · Python (azure-eventhub) · KQL · pytest · GitHub Actions · Microsoft Teams
 
 ## Repository
 
@@ -76,6 +76,38 @@ docs/screenshots/
 - **Forecast** skips half-filled time buckets and uses an average-level trend, so random demo data doesn't produce a fake rising line.
 - **WebSockets on port 443** and the OS certificate store (`truststore`) make the simulator work on corporate networks without turning off TLS checks.
 - **Secrets** stay in `.env`, which is git-ignored.
+
+## v2: Lakehouse (Bronze → Silver → Gold) with PySpark + Delta Lake
+
+The real-time dashboard answers *"what is happening now?"*. The lakehouse answers *"what happened, and can we trust it?"*.
+
+```
+simulator --to-file ──► Files/landing/*.jsonl (with 5% broken events on purpose)
+                              │  PySpark
+                              ▼
+ Bronze  bronze_gate_events      raw text + _source_file, _ingested_at, _batch_id   (only new files are loaded)
+ Silver  silver_gate_events      typed, validated, de-duplicated (Delta MERGE on event_id)
+         quarantine_gate_events  bad rows + the reason (bad_event_time, unknown_gate, bad_queue_length, ...)
+ Gold    dim_gate · dim_cargo · dim_date · fact_gate_event · agg_gate_hourly   (star schema)
+ DQ      dq_results              7 checks per run; an 'error' check that fails stops the pipeline
+         _pipeline_log           rows per step per run
+```
+
+| Run | Where | Command |
+|---|---|---|
+| Laptop | PySpark 4 + Delta Lake | `python lakehouse/run_local.py` |
+| Laptop (no Delta jars) | PySpark + Parquet | `python lakehouse/run_local.py --format parquet` |
+| Fabric | Notebook `fabric/NB_HFZ_Lakehouse.ipynb` + Data Pipeline (hourly) | same code, default lakehouse |
+| CI | GitHub Actions | unit tests + full Delta run + idempotency re-run |
+
+Example run (24 h of fake data, 5% broken on purpose): **151,716** events in → **145,292** clean rows,
+**5,355** quarantined, **1,069** duplicates dropped, all error-level checks passed. A second run loads **0** new rows (idempotent).
+
+Design notes:
+- **Bronze keeps everything as text**, so a bad value can never stop ingestion; typing happens in Silver with `try_cast` / `try_to_timestamp`.
+- **Idempotent**: files already in Bronze are skipped; Silver uses an insert-only `MERGE` on `event_id`, so re-running never creates duplicates.
+- **Quarantine instead of delete**: every rejected row is kept with its reason, so data loss is visible and measurable.
+- **Same code on laptop and Fabric**: `tools/build_fabric_notebook.py` builds the Fabric notebook from `lakehouse/hfz_lakehouse.py`.
 
 ## Author
 
