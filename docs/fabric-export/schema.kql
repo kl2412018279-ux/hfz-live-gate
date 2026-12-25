@@ -1,0 +1,13 @@
+// Table GetEvents;
+
+event_id:string,event_time:string,gate_id:string,gate_name:string,lat:real,lon:real,direction:string,truck_plate:string,company:string,cargo_type:string,container_id:string,queue_length:long,wait_minutes:real,status:string
+
+
+// Function GateEventsClean
+{
+    GetEvents
+    | extend event_time = todatetime(event_time),
+             lat = toreal(lat), lon = toreal(lon),
+             queue_length = toint(queue_length),
+             wait_minutes = toreal(wait_minutes)
+}
